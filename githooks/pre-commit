@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# agent-kit：main 分支保护
+# main 上只允许直接提交文档和流程文件；代码只能通过任务分支合并进来。
+# 合并提交不受影响。只在 main（或 BASE_BRANCH）上生效。
+
+BASE_BRANCH="${BASE_BRANCH:-main}"
+branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
+[[ "$branch" == "$BASE_BRANCH" ]] || exit 0
+
+# 正在完成一次合并（有冲突时手动 git commit）：放行
+git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && exit 0
+
+bad=()
+while IFS= read -r f; do
+  [[ -z "$f" ]] && continue
+  case "$f" in
+    docs/*|CLAUDE.md|AGENTS.md|.claude/*|.githooks/*|scripts/*|.gitignore) continue ;;
+  esac
+  base="${f##*/}"
+  [[ "$base" == README* ]] && continue
+  bad+=("$f")
+done < <(git diff --cached --name-only --diff-filter=ACMRDT)
+
+if (( ${#bad[@]} )); then
+  echo "拒绝提交：$BASE_BRANCH 分支上只能直接提交 docs/、CLAUDE.md、AGENTS.md、.claude/、.githooks/、scripts/、.gitignore 和 README 文件。"
+  echo "下面这些文件要通过任务分支（task/T-xxx）合并进来："
+  printf '  %s\n' "${bad[@]}"
+  exit 1
+fi
+exit 0

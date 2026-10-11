@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git:*)",
+      "Bash(scripts/dispatch.sh:*)",
+      "Bash(scripts/watch.sh:*)",
+      "Bash(scripts/verify.sh:*)",
+      "Bash(scripts/bundle.sh:*)"
+    ],
+    "deny": [
+      "Bash(git commit --no-verify:*)",
+      "Bash(git commit -n:*)",
+      "Bash(git config:*)",
+      "Edit(scripts/verify.sh)",
+      "Write(scripts/verify.sh)",
+      "Edit(scripts/dispatch.sh)",
+      "Write(scripts/dispatch.sh)",
+      "Edit(scripts/watch.sh)",
+      "Write(scripts/watch.sh)",
+      "Edit(scripts/bundle.sh)",
+      "Write(scripts/bundle.sh)",
+      "Edit(.githooks/**)",
+      "Write(.githooks/**)"
+    ]
+  }
+}
