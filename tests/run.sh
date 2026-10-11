@@ -108,6 +108,7 @@ check "状态文件：失败（退出码 2）" "grep -q '^状态：失败（退�
 check "半成品也提交到了任务分支" "git -C '$P' show --name-only --format= task/T-001 | grep -q 'src/partial.py'"
 check "检查文件记录报告缺失" "grep -q '^缺失' '$CHECK'"
 check "检查文件列出禁止文件 docs/tasks/T-001.md" "grep -q -- '- docs/tasks/T-001.md' '$CHECK'"
+check "检查文件列出中文文件名的禁止文件（不被转义）" "grep -q -- '- docs/questions/中文问题.md' '$CHECK'"
 check "检查文件列出依赖文件 requirements.txt" "grep -q -- '- requirements.txt' '$CHECK'"
 check "结论里提到 Codex 失败" "grep -q 'Codex 失败' '$CHECK'"
 
@@ -149,6 +150,15 @@ echo "note" > "$P/docs/note.md"
 git -C "$P" add docs/note.md
 git -C "$P" commit -q -m doc > /dev/null 2>&1; rc=$?
 check "main 上提交 docs/ 文件正常" "[[ $rc -eq 0 ]]"
+echo "中文文件名" > "$P/docs/市场调研.md"
+git -C "$P" add "docs/市场调研.md"
+git -C "$P" commit -q -m zh-doc > /dev/null 2>&1; rc=$?
+check "main 上提交中文文件名的 docs/ 文件正常" "[[ $rc -eq 0 ]]"
+echo "x" > "$P/src/中文代码.py"
+git -C "$P" add "src/中文代码.py"
+git -C "$P" commit -q -m zh-code > "$TMP/hook-zh.out" 2>&1; rc=$?
+check "main 上提交中文文件名的代码文件被拒绝" "[[ $rc -ne 0 ]] && grep -q '中文代码.py' '$TMP/hook-zh.out'"
+git -C "$P" reset -q "src/中文代码.py" && rm -f "$P/src/中文代码.py"
 git -C "$P" checkout -q -b task/T-009
 echo "y" >> "$P/src/app.py"
 git -C "$P" commit -q -am feat > /dev/null 2>&1; rc=$?

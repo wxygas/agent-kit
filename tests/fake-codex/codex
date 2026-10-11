@@ -31,6 +31,7 @@ case "$mode" in
     mkdir -p src
     echo "broken" > src/partial.py
     echo "# 被 Codex 改过" >> docs/tasks/T-001.md
+    mkdir -p docs/questions && echo "x" > "docs/questions/中文问题.md"
     echo "newdep==1.0" >> requirements.txt
     echo "fake codex 报错退出" >&2
     exit 2

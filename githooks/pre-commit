@@ -11,7 +11,8 @@ branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
 git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && exit 0
 
 bad=()
-while IFS= read -r f; do
+# -z：路径用 NUL 分隔、不转义。否则中文文件名会被 git 加引号转义，匹配不上 docs/*。
+while IFS= read -r -d '' f; do
   [[ -z "$f" ]] && continue
   case "$f" in
     docs/*|CLAUDE.md|AGENTS.md|.claude/*|.githooks/*|scripts/*|.gitignore) continue ;;
@@ -19,7 +20,7 @@ while IFS= read -r f; do
   base="${f##*/}"
   [[ "$base" == README* ]] && continue
   bad+=("$f")
-done < <(git diff --cached --name-only --diff-filter=ACMRDT)
+done < <(git diff --cached --name-only --diff-filter=ACMRDT -z)
 
 if (( ${#bad[@]} )); then
   echo "拒绝提交：$BASE_BRANCH 分支上只能直接提交 docs/、CLAUDE.md、AGENTS.md、.claude/、.githooks/、scripts/、.gitignore 和 README 文件。"

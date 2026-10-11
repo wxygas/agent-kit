@@ -188,9 +188,10 @@ verify_changed="（工作目录不可用）"
 changed_lines="（工作目录不可用）"
 
 if [[ -d "$WT" ]] && cd "$WT"; then
-  changed="$(git diff --name-only "$BASE_BRANCH...HEAD" 2>/dev/null)"
+  # core.quotepath=off：中文文件名原样输出，否则会被转义加引号，匹配不上禁止路径
+  changed="$(git -c core.quotepath=off diff --name-only "$BASE_BRANCH...HEAD" 2>/dev/null)"
   if [[ $? -ne 0 ]]; then
-    changed="$(git diff --name-only HEAD~1 2>/dev/null || true)"
+    changed="$(git -c core.quotepath=off diff --name-only HEAD~1 2>/dev/null || true)"
     concerns+=("无法与 $BASE_BRANCH 比较（分支不存在？），改动列表改用最近一次提交")
   fi
 
