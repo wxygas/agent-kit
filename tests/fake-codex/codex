@@ -4,6 +4,8 @@
 #   ok    写一个源码文件和完成报告，退出码 0
 #   fail  写半成品、改禁止文件和依赖文件，不写报告，退出码 2
 #   hang  写一个文件后一直挂起（exec sleep），等着被终止
+#   modify 只改一个已入库的文件，不新建文件，退出码 0（测交付检查"未跟踪的新文件"为"无"）
+# 启动时把收到的全部参数打印一行，测试据此检查派发脚本传了什么（沙箱可写根等）。
 mode="${FAKE_CODEX_MODE:-ok}"
 dir="."
 out=""
@@ -17,6 +19,7 @@ while (( i < ${#args[@]} )); do
   esac
 done
 echo "fake codex 启动：mode=$mode dir=$dir"
+echo "fake codex 参数：$*"
 cd "$dir" || exit 9
 case "$mode" in
   ok)
@@ -41,6 +44,12 @@ case "$mode" in
     echo "wip" > src/wip.py
     echo "fake codex 挂起中"
     exec sleep 600
+    ;;
+  modify)
+    echo "# touched by fake codex" >> src/app.py
+    [[ -n "$out" ]] && echo "done" > "$out"
+    echo "fake codex 完成（只改已有文件）"
+    exit 0
     ;;
   *)
     echo "未知模式 $mode" >&2

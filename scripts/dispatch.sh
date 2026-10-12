@@ -13,11 +13,15 @@
 #   VERIFY_TIMEOUT  交付检查里 verify.sh 的超时秒数，默认 1800
 #
 # 产出都在 <项目名>-wt/logs/ 下：
-#   T-xxx.status               状态文件：运行中 → 检查中 → 完成 / 失败 / 被终止
-#   T-xxx-<时间>.log           Codex 完整输出
+#   T-xxx.status               状态文件：准备中 → 运行中 → 检查中 → 完成 / 失败 / 被终止；准备失败时停在"准备失败"
+#   T-xxx-<时间>.log           worktree-setup.sh 的输出（如有）+ Codex 完整输出
 #   T-xxx-<时间>-last.md       Codex 最后一条消息
 #   T-xxx-<时间>-verify.log    交付检查中 verify.sh 的输出
 #   T-xxx-<时间>-check.md      交付检查结果
+#
+# 启动 Codex 之前，如果项目有 scripts/worktree-setup.sh，会先运行它准备工作目录的运行环境：
+#   scripts/worktree-setup.sh <主仓库路径> <工作目录路径>
+# 它以非零退出 → 状态记为"准备失败"，不启动 Codex，不提交，不写交付检查，本脚本以非零退出。
 #
 # Codex 无论正常结束、报错退出还是被终止，脚本都继续：提交改动到任务分支，然后做交付检查。
 
@@ -115,15 +119,46 @@ if [[ -n "$REVIEW" ]]; then
 $(cat "$REVIEW")"
 fi
 
+# ---------- 准备工作目录的运行环境 ----------
+# 工作目录只含入库文件；测试和构建常依赖未入库的东西（虚拟环境、node_modules、本地配置）。
+# 项目有 scripts/worktree-setup.sh 就在这里统一准备，失败在 Codex 开工前暴露。
+SETUP="$ROOT/scripts/worktree-setup.sh"
+write_status "准备中"
+if [[ -f "$SETUP" ]]; then
+  echo "运行 scripts/worktree-setup.sh $ROOT $WT" >"$LOG"
+  if bash "$SETUP" "$ROOT" "$WT" >>"$LOG" 2>&1; then
+    echo "工作目录准备完成" >>"$LOG"
+  else
+    SETUP_EXIT=$?
+    echo "工作目录准备失败（scripts/worktree-setup.sh 退出码 $SETUP_EXIT）" >>"$LOG"
+    write_status "准备失败" "$(date '+%Y-%m-%d %H:%M:%S')"
+    echo "工作目录准备失败：scripts/worktree-setup.sh 退出码 $SETUP_EXIT，未启动 Codex。"
+    echo "脚本输出：$LOG"
+    echo "状态文件：$STATUS"
+    exit 1
+  fi
+else
+  echo "项目没有 scripts/worktree-setup.sh，跳过运行环境准备" >"$LOG"
+fi
+
+# 工作目录的 .git 是个文件，指向 <主仓库>/.git/worktrees/<名字>；那个目录在 codex exec -C <工作目录> 的
+# 可写范围之外，Codex 做 git rm --cached、git checkout -- <路径>、git stash 这类索引操作会因 index 只读而失败。
+# 这里把它加进沙箱可写根。对象库在 <主仓库>/.git/objects（common dir），仍然只读：git add 等写对象的操作
+# 照旧失败，这是预期的，提交由本脚本统一做。
+WT_GITDIR="$(git -C "$WT" rev-parse --path-format=absolute --git-dir)" || exit 1
+toml_path="${WT_GITDIR//\\/\\\\}"
+toml_path="${toml_path//\"/\\\"}"
+SANDBOX_ARGS=(-c "sandbox_workspace_write.writable_roots=[\"$toml_path\"]")
+
 NET_ARGS=()
 if [[ "$CODEX_NET" == "1" ]]; then
   NET_ARGS=(-c 'sandbox_workspace_write.network_access=true')
 fi
 
 # ---------- 启动 Codex ----------
-# stdin 接 /dev/null：codex exec 会把管道输入拼进 prompt。输出全部进日志文件。
+# stdin 接 /dev/null：codex exec 会把管道输入拼进 prompt。输出追加到日志文件（前面是准备阶段的输出）。
 # shellcheck disable=SC2086
-"$CODEX_BIN" exec -C "$WT" -s workspace-write "${NET_ARGS[@]}" -o "$LAST_MSG" $CODEX_ARGS "$PROMPT" </dev/null >"$LOG" 2>&1 &
+"$CODEX_BIN" exec -C "$WT" -s workspace-write "${SANDBOX_ARGS[@]}" "${NET_ARGS[@]}" -o "$LAST_MSG" $CODEX_ARGS "$PROMPT" </dev/null >>"$LOG" 2>&1 &
 CODEX_PID=$!
 write_status "运行中"
 
@@ -158,8 +193,11 @@ write_status "检查中" "$END_TIME" "$CODEX_EXIT"
 
 # ---------- 提交：Codex 不提交，由脚本统一提交 ----------
 COMMIT="无改动"
+untracked=""
 if cd "$WT"; then
   if [[ -n "$(git status --porcelain)" ]]; then
+    # git add -A 会把新文件一并提交，事后从 diff 看不出哪些是 Codex 新建的。先记下来写进交付检查。
+    untracked="$(git -c core.quotepath=off status --porcelain --untracked-files=all | sed -n 's/^?? //p')"
     git add -A
     if [[ -n "$REVIEW" ]]; then MSG="$TASK: Codex 返工交付"; else MSG="$TASK: Codex 交付"; fi
     if git commit -q --no-verify -m "$MSG"; then
@@ -185,6 +223,7 @@ verify_line="（工作目录不可用）"
 forbidden_lines="（工作目录不可用）"
 dep_lines="（工作目录不可用）"
 verify_changed="（工作目录不可用）"
+untracked_lines="（工作目录不可用）"
 changed_lines="（工作目录不可用）"
 
 if [[ -d "$WT" ]] && cd "$WT"; then
@@ -259,6 +298,11 @@ if [[ -d "$WT" ]] && cd "$WT"; then
     dep_lines="无"
   fi
   [[ "$verify_changed" == "是" ]] && concerns+=("改动了 scripts/verify.sh（需在任务卡中找到允许依据）")
+  if [[ -n "$untracked" ]]; then
+    untracked_lines="$(printf '%s\n' "$untracked" | sed 's/^/- /')"
+  else
+    untracked_lines="无"
+  fi
   if [[ -n "$changed" ]]; then
     changed_lines="$(printf '%s\n' "$changed" | sed 's/^/- /')"
   else
@@ -308,6 +352,10 @@ $dep_lines
 ## scripts/verify.sh 改动
 
 $verify_changed
+
+## 未跟踪的新文件（已一并提交；review 时判断是否该入库）
+
+$untracked_lines
 
 ## 全部改动文件（git diff --name-only $BASE_BRANCH...HEAD）
 

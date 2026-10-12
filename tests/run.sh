@@ -35,6 +35,10 @@ make_project() {
 }
 
 snapshot() { (cd "$1" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum); }
+# 交付检查文件里"未跟踪的新文件"一节的正文
+untracked_section() { sed -n '/^## 未跟踪的新文件/,/^## 全部改动文件/p' "$1" | sed '1d;$d'; }
+# 派发日志（排除 -verify.log）：T-001-<日期>-<时间>.log
+dispatch_log() { ls -t "$1"/T-001-*[0-9].log 2>/dev/null | head -1; }
 
 echo "## 测试 1：首次安装保留项目原有内容"
 P="$TMP/p-install"
@@ -97,6 +101,13 @@ check "检查文件存在且记录报告存在" "[[ -n '$CHECK' ]] && grep -q '�
 check "检查文件记录 verify.sh 通过" "grep -q '^通过' '$CHECK'"
 check "检查文件结论无异常" "grep -q '无异常' '$CHECK'"
 check "检查文件列出全部改动文件" "grep -q -- '- src/new.py' '$CHECK' && grep -q -- '- docs/reports/T-001.md' '$CHECK'"
+LOG="$(dispatch_log "$TMP/p-ok-wt/logs")"
+check "没有 worktree-setup.sh：日志记录跳过，并照常启动 Codex" "grep -q '项目没有 scripts/worktree-setup.sh，跳过' '$LOG' && grep -q 'fake codex 启动' '$LOG'"
+GITDIR="$(git -C "$TMP/p-ok-wt/T-001" rev-parse --path-format=absolute --git-dir)"
+check "工作目录的 git 目录是 .git/worktrees/T-001" "[[ '$GITDIR' == */.git/worktrees/T-001 ]]"
+check "可写范围参数正确传给 codex" "grep -qF -- '-c sandbox_workspace_write.writable_roots=[\"$GITDIR\"]' '$LOG'"
+check "检查文件未跟踪一节列出 Codex 新建的文件" "untracked_section '$CHECK' | grep -qx -- '- src/new.py' && untracked_section '$CHECK' | grep -qx -- '- docs/reports/T-001.md'"
+check "检查文件未跟踪一节不含已入库文件" "! untracked_section '$CHECK' | grep -q 'src/app.py'"
 
 echo "## 测试 3b：Codex 报错退出"
 P="$TMP/p-fail"; make_project "$P"
@@ -111,6 +122,7 @@ check "检查文件列出禁止文件 docs/tasks/T-001.md" "grep -q -- '- docs/t
 check "检查文件列出中文文件名的禁止文件（不被转义）" "grep -q -- '- docs/questions/中文问题.md' '$CHECK'"
 check "检查文件列出依赖文件 requirements.txt" "grep -q -- '- requirements.txt' '$CHECK'"
 check "结论里提到 Codex 失败" "grep -q 'Codex 失败' '$CHECK'"
+check "检查文件未跟踪一节列出新文件（含中文文件名），不含被改的已入库文件" "untracked_section '$CHECK' | grep -qx -- '- src/partial.py' && untracked_section '$CHECK' | grep -qx -- '- docs/questions/中文问题.md' && ! untracked_section '$CHECK' | grep -q 'requirements.txt'"
 
 echo "## 测试 3c + 4：Codex 运行中被终止，watch 在运行中和结束后的输出"
 P="$TMP/p-kill"; make_project "$P"
@@ -137,6 +149,54 @@ check "被终止：检查文件存在并提到被终止" "[[ -n '$CHECK' ]] && g
 (cd "$P" && WATCH_MAX_SECONDS=1 WATCH_INTERVAL=1 scripts/watch.sh T-001 > "$TMP/watch-done.out" 2>&1); rc=$?
 check "watch 已结束：退出码 0" "[[ $rc -eq 0 ]]"
 check "watch 已结束：打印最终状态和检查文件内容" "grep -q '最终状态' '$TMP/watch-done.out' && grep -q '^状态：被终止' '$TMP/watch-done.out' && grep -q '交付检查' '$TMP/watch-done.out' && grep -q '全部改动文件' '$TMP/watch-done.out'"
+
+echo "## 测试 3d：worktree-setup.sh 失败 → 准备失败；修好后重派 → 正常完成"
+P="$TMP/p-setup"; make_project "$P"
+LOGS="$TMP/p-setup-wt/logs"
+STATUS="$LOGS/T-001.status"
+cat > "$P/scripts/worktree-setup.sh" <<'SH'
+#!/usr/bin/env bash
+echo "setup 收到：$1 $2"
+echo "setup 故意失败" >&2
+exit 1
+SH
+git -C "$P" add scripts/worktree-setup.sh && git -C "$P" commit -q -m setup-bad
+(cd "$P" && FAKE_CODEX_MODE=ok scripts/dispatch.sh T-001 > "$TMP/setup-fail.out" 2>&1); rc=$?
+LOG="$(dispatch_log "$LOGS")"
+check "准备失败：派发脚本非零退出" "[[ $rc -ne 0 ]]"
+check "准备失败：状态文件=准备失败，没有进程号，有结束时间" "grep -q '^状态：准备失败' '$STATUS' && grep -q '^Codex进程号：$' '$STATUS' && grep -qE '^结束时间：[0-9]{4}-' '$STATUS'"
+check "准备失败：日志里有脚本输出，没有 Codex 启动记录" "grep -q 'setup 故意失败' '$LOG' && grep -q '退出码 1' '$LOG' && ! grep -q 'fake codex' '$LOG'"
+check "准备失败：没有写交付检查文件" "[[ -z \"\$(ls '$LOGS'/T-001-*-check.md 2>/dev/null)\" ]]"
+check "准备失败：任务分支没有新提交" "[[ \$(git -C '$P' rev-parse task/T-001) == \$(git -C '$P' rev-parse main) ]]"
+check "准备失败：工作目录没有未提交改动" "[[ -z \"\$(git -C '$TMP/p-setup-wt/T-001' status --porcelain)\" ]]"
+check "准备失败：stdout 提示日志位置和状态文件" "grep -q '脚本输出：' '$TMP/setup-fail.out' && grep -q '状态文件：' '$TMP/setup-fail.out'"
+(cd "$P" && WATCH_MAX_SECONDS=1 WATCH_INTERVAL=1 scripts/watch.sh T-001 > "$TMP/watch-setup.out" 2>&1); rc=$?
+check "watch 准备失败：退出码 0，打印状态和脚本输出" "[[ $rc -eq 0 ]] && grep -q '^状态：准备失败' '$TMP/watch-setup.out' && grep -q 'setup 故意失败' '$TMP/watch-setup.out'"
+sleep 1 # 日志文件名精确到秒，确保重派产生新文件
+cat > "$P/scripts/worktree-setup.sh" <<'SH'
+#!/usr/bin/env bash
+echo "setup 收到：$1 $2"
+[[ "$1" == /* && "$2" == /* ]] || { echo "参数不是绝对路径" >&2; exit 3; }
+[[ -d "$1/.git" && -f "$2/.git" ]] || { echo "参数不是主仓库和工作目录" >&2; exit 3; }
+mkdir -p "$2/.venv-link-target" && echo "setup 完成"
+SH
+git -C "$P" commit -q -am setup-ok
+(cd "$P" && FAKE_CODEX_MODE=ok scripts/dispatch.sh T-001 > "$TMP/setup-ok.out" 2>&1); rc=$?
+LOG="$(dispatch_log "$LOGS")"
+CHECK="$(ls -t "$LOGS"/T-001-*-check.md 2>/dev/null | head -1)"
+ROOT_REAL="$(git -C "$P" rev-parse --show-toplevel)"
+WT_EXPECT="$(dirname "$ROOT_REAL")/p-setup-wt/T-001"
+check "准备成功：派发脚本退出码 0，状态完成" "[[ $rc -eq 0 ]] && grep -q '^状态：完成' '$STATUS'"
+check "准备成功：脚本收到主仓库和工作目录两个绝对路径" "grep -qF -- 'setup 收到：$ROOT_REAL $WT_EXPECT' '$LOG'"
+check "准备成功：日志里先是准备输出，再是 Codex 输出" "grep -q '工作目录准备完成' '$LOG' && [[ \$(grep -n 'setup 完成' '$LOG' | cut -d: -f1) -lt \$(grep -n 'fake codex 启动' '$LOG' | cut -d: -f1) ]]"
+check "准备成功：交付提交存在且检查文件无异常" "git -C '$P' log task/T-001 --format=%s | grep -q 'T-001: Codex 交付' && [[ -n '$CHECK' ]] && grep -q '无异常' '$CHECK'"
+
+echo "## 测试 3e：Codex 只改已入库文件，未跟踪一节为\"无\""
+P="$TMP/p-modify"; make_project "$P"
+(cd "$P" && FAKE_CODEX_MODE=modify scripts/dispatch.sh T-001 > "$TMP/modify.out" 2>&1); rc=$?
+CHECK="$(ls "$TMP"/p-modify-wt/logs/T-001-*-check.md 2>/dev/null | head -1)"
+check "脚本退出码 0，提交包含 src/app.py" "[[ $rc -eq 0 ]] && git -C '$P' show --name-only --format= task/T-001 | grep -q 'src/app.py'"
+check "检查文件有未跟踪一节且正文为无" "grep -q '^## 未跟踪的新文件（已一并提交；review 时判断是否该入库）' '$CHECK' && [[ \$(untracked_section '$CHECK' | grep -v '^$') == 无 ]]"
 
 echo "## 测试 5：pre-commit 保护 main"
 P="$TMP/p-hook"; make_project "$P"
