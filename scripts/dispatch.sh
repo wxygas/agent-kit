@@ -14,14 +14,17 @@
 #
 # 产出都在 <项目名>-wt/logs/ 下：
 #   T-xxx.status               状态文件：准备中 → 运行中 → 检查中 → 完成 / 失败 / 被终止；准备失败时停在"准备失败"
-#   T-xxx-<时间>.log           worktree-setup.sh 的输出（如有）+ Codex 完整输出
+#   T-xxx-<时间>.log           合并 main 的输出（分支已存在时）+ worktree-setup.sh 的输出（如有）+ Codex 完整输出
 #   T-xxx-<时间>-last.md       Codex 最后一条消息
 #   T-xxx-<时间>-verify.log    交付检查中 verify.sh 的输出
 #   T-xxx-<时间>-check.md      交付检查结果
 #
-# 启动 Codex 之前，如果项目有 scripts/worktree-setup.sh，会先运行它准备工作目录的运行环境：
-#   scripts/worktree-setup.sh <主仓库路径> <工作目录路径>
-# 它以非零退出 → 状态记为"准备失败"，不启动 Codex，不提交，不写交付检查，本脚本以非零退出。
+# 启动 Codex 之前的准备（任一步失败 → 状态记为"准备失败"，不启动 Codex，不提交，不写交付检查，本脚本以非零退出）：
+#   1. 任务分支已存在（返工，或准备失败后重派）：先 git merge --no-edit main 把 main 合进任务分支，工作目录里的
+#      任务卡、其他文档和已合并的其他任务才是最新的。冲突 → git merge --abort，冲突文件列表写进日志，由人在 main 上
+#      处理，不交给 Codex。首次派发的分支从 main 新建，不需要合并。
+#   2. 项目有 scripts/worktree-setup.sh 就运行它准备工作目录的运行环境：
+#      scripts/worktree-setup.sh <主仓库路径> <工作目录路径>
 #
 # Codex 无论正常结束、报错退出还是被终止，脚本都继续：提交改动到任务分支，然后做交付检查。
 
@@ -66,9 +69,11 @@ fi
 
 mkdir -p "$WT_BASE" "$LOG_DIR"
 
-# 首次派发时建工作目录和分支；返工时沿用
+# 首次派发时建工作目录和分支；分支已存在（返工，或准备失败后重派）就沿用，工作目录没了就在分支上重建
+BRANCH_EXISTED=0
+git show-ref --verify --quiet "refs/heads/$BRANCH" && BRANCH_EXISTED=1
 if [[ ! -d "$WT" ]]; then
-  if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
+  if (( BRANCH_EXISTED )); then
     git worktree add "$WT" "$BRANCH" || exit 1
   else
     git worktree add "$WT" -b "$BRANCH" || exit 1
@@ -119,13 +124,57 @@ if [[ -n "$REVIEW" ]]; then
 $(cat "$REVIEW")"
 fi
 
-# ---------- 准备工作目录的运行环境 ----------
+# ---------- 准备 1：分支已存在时把 main 合进任务分支 ----------
+# 沿用的工作目录停在分支原来的提交上，main 之后的改动（改过的任务卡、其他文档、已合并的其他任务）都看不到。
+# 用合并不用变基：分支上已有 Codex 的提交，交付检查引用过它们的哈希，变基会改写；合并也和 review 时看
+# git diff main...task/T-xxx 的方式一致。冲突需要人判断，不交给 Codex：放弃合并，记为"准备失败"。
+write_status "准备中"
+: >"$LOG"
+if (( BRANCH_EXISTED )); then
+  BASE_SHORT="$(git rev-parse --short "$BASE_BRANCH" 2>/dev/null)"
+  BEFORE="$(git -C "$WT" rev-parse HEAD)"
+  echo "把 $BASE_BRANCH（$BASE_SHORT）合进 $BRANCH：" >>"$LOG"
+  if git -C "$WT" merge --no-edit "$BASE_BRANCH" >>"$LOG" 2>&1; then
+    if [[ "$(git -C "$WT" rev-parse HEAD)" == "$BEFORE" ]]; then
+      MERGE_LINE="$BRANCH 已包含 $BASE_BRANCH（$BASE_SHORT），无需合并"
+    else
+      MERGE_LINE="已把 $BASE_BRANCH（$BASE_SHORT）合进 $BRANCH（现在是 $(git -C "$WT" rev-parse --short HEAD)）"
+    fi
+    echo "$MERGE_LINE" >>"$LOG"
+    echo "$MERGE_LINE"
+  else
+    # core.quotepath=off：中文文件名原样输出
+    conflicts="$(git -C "$WT" -c core.quotepath=off diff --name-only --diff-filter=U 2>/dev/null)"
+    if git -C "$WT" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+      git -C "$WT" merge --abort >>"$LOG" 2>&1
+    fi
+    if [[ -n "$conflicts" ]]; then
+      {
+        echo "合并冲突，已放弃合并（git merge --abort）。冲突文件："
+        printf '%s\n' "$conflicts" | sed 's/^/- /'
+        echo "冲突需要人在 $BASE_BRANCH 上处理，不交给 Codex。"
+      } >>"$LOG"
+      REASON="把 $BASE_BRANCH 合进 $BRANCH 时冲突（冲突文件见日志），已放弃合并"
+    else
+      echo "合并失败（不是冲突，原因见上面 git 的输出）。" >>"$LOG"
+      REASON="把 $BASE_BRANCH 合进 $BRANCH 失败（原因见日志）"
+    fi
+    write_status "准备失败" "$(date '+%Y-%m-%d %H:%M:%S')"
+    echo "工作目录准备失败：$REASON，未启动 Codex。"
+    echo "日志：$LOG"
+    echo "状态文件：$STATUS"
+    exit 1
+  fi
+else
+  echo "首次派发，分支 $BRANCH 从 $BASE_BRANCH 新建，不需要合并" >>"$LOG"
+fi
+
+# ---------- 准备 2：工作目录的运行环境 ----------
 # 工作目录只含入库文件；测试和构建常依赖未入库的东西（虚拟环境、node_modules、本地配置）。
 # 项目有 scripts/worktree-setup.sh 就在这里统一准备，失败在 Codex 开工前暴露。
 SETUP="$ROOT/scripts/worktree-setup.sh"
-write_status "准备中"
 if [[ -f "$SETUP" ]]; then
-  echo "运行 scripts/worktree-setup.sh $ROOT $WT" >"$LOG"
+  echo "运行 scripts/worktree-setup.sh $ROOT $WT" >>"$LOG"
   if bash "$SETUP" "$ROOT" "$WT" >>"$LOG" 2>&1; then
     echo "工作目录准备完成" >>"$LOG"
   else
@@ -138,7 +187,7 @@ if [[ -f "$SETUP" ]]; then
     exit 1
   fi
 else
-  echo "项目没有 scripts/worktree-setup.sh，跳过运行环境准备" >"$LOG"
+  echo "项目没有 scripts/worktree-setup.sh，跳过运行环境准备" >>"$LOG"
 fi
 
 # 工作目录的 .git 是个文件，指向 <主仓库>/.git/worktrees/<名字>；那个目录在 codex exec -C <工作目录> 的

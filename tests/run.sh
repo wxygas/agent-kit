@@ -103,6 +103,7 @@ check "检查文件结论无异常" "grep -q '无异常' '$CHECK'"
 check "检查文件列出全部改动文件" "grep -q -- '- src/new.py' '$CHECK' && grep -q -- '- docs/reports/T-001.md' '$CHECK'"
 LOG="$(dispatch_log "$TMP/p-ok-wt/logs")"
 check "没有 worktree-setup.sh：日志记录跳过，并照常启动 Codex" "grep -q '项目没有 scripts/worktree-setup.sh，跳过' '$LOG' && grep -q 'fake codex 启动' '$LOG'"
+check "首次派发：分支从 main 新建，日志记录不需要合并，没有合并记录" "grep -q '不需要合并' '$LOG' && ! grep -q '已把 main' '$LOG'"
 GITDIR="$(git -C "$TMP/p-ok-wt/T-001" rev-parse --path-format=absolute --git-dir)"
 check "工作目录的 git 目录是 .git/worktrees/T-001" "[[ '$GITDIR' == */.git/worktrees/T-001 ]]"
 check "可写范围参数正确传给 codex" "grep -qF -- '-c sandbox_workspace_write.writable_roots=[\"$GITDIR\"]' '$LOG'"
@@ -190,6 +191,8 @@ check "准备成功：派发脚本退出码 0，状态完成" "[[ $rc -eq 0 ]] &
 check "准备成功：脚本收到主仓库和工作目录两个绝对路径" "grep -qF -- 'setup 收到：$ROOT_REAL $WT_EXPECT' '$LOG'"
 check "准备成功：日志里先是准备输出，再是 Codex 输出" "grep -q '工作目录准备完成' '$LOG' && [[ \$(grep -n 'setup 完成' '$LOG' | cut -d: -f1) -lt \$(grep -n 'fake codex 启动' '$LOG' | cut -d: -f1) ]]"
 check "准备成功：交付提交存在且检查文件无异常" "git -C '$P' log task/T-001 --format=%s | grep -q 'T-001: Codex 交付' && [[ -n '$CHECK' ]] && grep -q '无异常' '$CHECK'"
+check "重派：分支已存在，先把 main 的新提交合进来（快进），交付提交的父提交是 main" "grep -qF -- '已把 main（$(git -C "$P" rev-parse --short main)）合进 task/T-001' '$LOG' && [[ \$(git -C '$P' rev-parse task/T-001^) == \$(git -C '$P' rev-parse main) ]] && grep -q 'setup-ok' <(git -C '$P' log -1 --format=%s task/T-001^)"
+check "重派：日志里合并记录在 worktree-setup.sh 输出之前" "[[ \$(grep -n '已把 main' '$LOG' | cut -d: -f1) -lt \$(grep -n 'setup 收到' '$LOG' | cut -d: -f1) ]]"
 
 echo "## 测试 3e：Codex 只改已入库文件，未跟踪一节为\"无\""
 P="$TMP/p-modify"; make_project "$P"
@@ -197,6 +200,54 @@ P="$TMP/p-modify"; make_project "$P"
 CHECK="$(ls "$TMP"/p-modify-wt/logs/T-001-*-check.md 2>/dev/null | head -1)"
 check "脚本退出码 0，提交包含 src/app.py" "[[ $rc -eq 0 ]] && git -C '$P' show --name-only --format= task/T-001 | grep -q 'src/app.py'"
 check "检查文件有未跟踪一节且正文为无" "grep -q '^## 未跟踪的新文件（已一并提交；review 时判断是否该入库）' '$CHECK' && [[ \$(untracked_section '$CHECK' | grep -v '^$') == 无 ]]"
+
+echo "## 测试 3f：返工派发先把 main 合进任务分支"
+P="$TMP/p-rework"; make_project "$P"
+LOGS="$TMP/p-rework-wt/logs"; WTD="$TMP/p-rework-wt/T-001"; STATUS="$LOGS/T-001.status"
+(cd "$P" && FAKE_CODEX_MODE=ok scripts/dispatch.sh T-001 > "$TMP/rework1.out" 2>&1)
+FIRST="$(git -C "$P" rev-parse task/T-001)"
+# 审查者在 main 上改任务卡、写 review，提交
+printf '状态：返工\n\n# T-001：测试任务\n\n任务卡已修改：第二轮基线。\n' > "$P/docs/tasks/T-001.md"
+printf '# T-001 review r1\n\n- 问题一：请修改 src/app.py\n' > "$P/docs/reviews/T-001-r1.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "review r1"
+MAIN="$(git -C "$P" rev-parse main)"
+sleep 1 # 日志文件名精确到秒
+(cd "$P" && FAKE_CODEX_MODE=modify scripts/dispatch.sh T-001 docs/reviews/T-001-r1.md > "$TMP/rework2.out" 2>&1); rc=$?
+LOG="$(dispatch_log "$LOGS")"
+CHECK="$(ls -t "$LOGS"/T-001-*-check.md 2>/dev/null | head -1)"
+check "返工：派发脚本退出码 0，状态完成，轮次是返工" "[[ $rc -eq 0 ]] && grep -q '^状态：完成' '$STATUS' && grep -q '^轮次：返工' '$STATUS'"
+check "返工：工作目录里的任务卡是 main 上修改后的版本" "grep -q '任务卡已修改：第二轮基线' '$WTD/docs/tasks/T-001.md'"
+check "返工：日志记一行已把 main（短哈希）合进 task/T-001，且在 Codex 启动之前" "grep -qF -- '已把 main（$(git -C "$P" rev-parse --short main)）合进 task/T-001' '$LOG' && [[ \$(grep -n '已把 main' '$LOG' | cut -d: -f1) -lt \$(grep -n 'fake codex 启动' '$LOG' | cut -d: -f1) ]]"
+check "返工：stdout 也打印了合并记录" "grep -q '已把 main' '$TMP/rework2.out'"
+check "返工：交付提交之下是合并提交，第一父提交是首轮交付，第二父提交是 main" "[[ \$(git -C '$P' log -1 --format=%s task/T-001) == 'T-001: Codex 返工交付' && \$(git -C '$P' rev-parse task/T-001~1^1) == '$FIRST' && \$(git -C '$P' rev-parse task/T-001~1^2) == '$MAIN' ]]"
+check "返工：首轮提交哈希没有被改写（不是变基）" "git -C '$P' merge-base --is-ancestor '$FIRST' task/T-001"
+check "返工：交付检查无异常，改动列表不含 main 上改的任务卡" "[[ -n '$CHECK' ]] && grep -q '无异常' '$CHECK' && ! grep -q 'docs/tasks/T-001.md' '$CHECK' && grep -q -- '- src/app.py' '$CHECK'"
+sleep 1
+(cd "$P" && FAKE_CODEX_MODE=modify scripts/dispatch.sh T-001 docs/reviews/T-001-r1.md > "$TMP/rework3.out" 2>&1); rc=$?
+LOG="$(dispatch_log "$LOGS")"
+check "再次返工而 main 没动：日志记录无需合并，没有新的合并提交，照常启动 Codex" "[[ $rc -eq 0 ]] && grep -q '无需合并' '$LOG' && ! grep -q '已把 main' '$LOG' && [[ \$(git -C '$P' log -1 --format=%s task/T-001~1) == 'T-001: Codex 返工交付' ]] && grep -q 'fake codex 启动' '$LOG'"
+
+echo "## 测试 3g：返工派发时合并冲突 → 准备失败"
+P="$TMP/p-conflict"; make_project "$P"
+LOGS="$TMP/p-conflict-wt/logs"; WTD="$TMP/p-conflict-wt/T-001"; STATUS="$LOGS/T-001.status"
+(cd "$P" && FAKE_CODEX_MODE=modify scripts/dispatch.sh T-001 > "$TMP/conflict1.out" 2>&1)
+FIRST="$(git -C "$P" rev-parse task/T-001)"
+# main 上改同一文件的同一处（模拟另一任务已合并进 main；绕过 pre-commit 只是为了造冲突）
+echo "# changed on main" >> "$P/src/app.py"
+printf '# T-001 review r1\n\n- 问题一\n' > "$P/docs/reviews/T-001-r1.md"
+git -C "$P" add -A && git -C "$P" commit -q --no-verify -m "conflict on main"
+sleep 1
+(cd "$P" && FAKE_CODEX_MODE=modify scripts/dispatch.sh T-001 docs/reviews/T-001-r1.md > "$TMP/conflict2.out" 2>&1); rc=$?
+LOG="$(dispatch_log "$LOGS")"
+check "冲突：派发脚本非零退出" "[[ $rc -ne 0 ]]"
+check "冲突：状态文件=准备失败，没有进程号，有结束时间" "grep -q '^状态：准备失败' '$STATUS' && grep -q '^Codex进程号：$' '$STATUS' && grep -qE '^结束时间：[0-9]{4}-' '$STATUS'"
+check "冲突：日志列出冲突文件，没有 Codex 启动记录" "grep -q '冲突文件' '$LOG' && grep -qx -- '- src/app.py' '$LOG' && ! grep -q 'fake codex' '$LOG'"
+check "冲突：任务分支没有新提交" "[[ \$(git -C '$P' rev-parse task/T-001) == '$FIRST' ]]"
+check "冲突：工作目录不在合并中，git status 干净" "! git -C '$WTD' rev-parse -q --verify MERGE_HEAD >/dev/null && [[ -z \"\$(git -C '$WTD' status --porcelain)\" ]]"
+check "冲突：没有写新的交付检查文件（只有首轮那一份）" "[[ \$(ls '$LOGS'/T-001-*-check.md | wc -l) -eq 1 ]]"
+check "冲突：stdout 提示冲突、日志位置和状态文件" "grep -q '冲突' '$TMP/conflict2.out' && grep -q '日志：' '$TMP/conflict2.out' && grep -q '状态文件：' '$TMP/conflict2.out'"
+(cd "$P" && WATCH_MAX_SECONDS=1 WATCH_INTERVAL=1 scripts/watch.sh T-001 > "$TMP/watch-conflict.out" 2>&1); rc=$?
+check "watch 冲突：退出码 0，打印准备失败和冲突文件" "[[ $rc -eq 0 ]] && grep -q '^状态：准备失败' '$TMP/watch-conflict.out' && grep -q -- '- src/app.py' '$TMP/watch-conflict.out'"
 
 echo "## 测试 5：pre-commit 保护 main"
 P="$TMP/p-hook"; make_project "$P"

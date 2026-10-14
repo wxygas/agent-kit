@@ -6,7 +6,7 @@
 # 每 WATCH_INTERVAL 秒（默认 30）读一次状态文件，最多等 WATCH_MAX_SECONDS 秒（默认 540，即 9 分钟）。
 #
 # 退出码：
-#   0  任务已结束，已打印最终状态和交付检查（准备失败时打印 worktree-setup.sh 的输出）
+#   0  任务已结束，已打印最终状态和交付检查（准备失败时打印派发日志：合并 main 的输出或 worktree-setup.sh 的输出）
 #   3  任务仍在运行，已打印进度摘要（已运行时长、距最后一次活动、日志最后 40 行、git status）
 #   4  状态文件显示运行中，但 Codex 进程已不存在：派发脚本可能被中断，需要手动处理
 #   1  参数错误或找不到状态文件
@@ -37,7 +37,7 @@ print_final() {
   if [[ "$(field 状态)" == "准备失败" ]]; then
     local log
     log="$(field 日志)"
-    echo "=== 工作目录准备失败，未启动 Codex。scripts/worktree-setup.sh 的输出（$log） ==="
+    echo "=== 工作目录准备失败，未启动 Codex。派发日志（$log）：合并 main 的输出或 scripts/worktree-setup.sh 的输出 ==="
     if [[ -f "$log" ]]; then cat "$log"; else echo "（日志不存在）"; fi
     return 0
   fi
