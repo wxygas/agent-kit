@@ -45,6 +45,9 @@ P="$TMP/p-install"
 mkdir -p "$P/src" "$P/.claude"
 git -C "$P" init -q -b main
 printf '# 我的项目\n\n项目专属说明：保留我。\n' > "$P/CLAUDE.md"
+mkdir -p "$P/docs/handoff/other"
+printf '# 项目自己的交接约定\n' > "$P/docs/handoff/README.md"
+printf '# H-001\n' > "$P/docs/handoff/other/H-001.md"
 echo "print('app')" > "$P/src/app.py"
 cat > "$P/.claude/settings.json" <<'EOF'
 {
@@ -70,6 +73,12 @@ assert 'Bash(npm test:*)' in a and 'Edit(src/**)' in n and d['model'] == 'sonnet
 assert 'Bash(scripts/watch.sh:*)' in a and 'Bash(git config:*)' in n and 'Edit(.githooks/**)' in n
 PY"
 check "docs 目录、空白模板和 verify.sh 已创建" "[[ -f '$P/docs/PROJECT.md' && -f '$P/docs/ROADMAP.md' && -f '$P/docs/DECISIONS.md' && -f '$P/docs/ARCHITECTURE.md' && -d '$P/docs/questions' && -x '$P/scripts/verify.sh' && -x '$P/scripts/dispatch.sh' && -x '$P/scripts/watch.sh' && -x '$P/.githooks/pre-commit' && -f '$P/docs/templates/task.md' ]]"
+check "已有的 docs/handoff 不动：README 和已有文件保留，不加 .gitkeep" "grep -qx '# 项目自己的交接约定' '$P/docs/handoff/README.md' && [[ -f '$P/docs/handoff/other/H-001.md' && ! -e '$P/docs/handoff/.gitkeep' ]]"
+check "交接文件模板已安装，规则里有跨项目沟通" "[[ -f '$P/docs/templates/handoff.md' ]] && grep -q '跨项目沟通' '$P/CLAUDE.md' && grep -q 'docs/handoff/' '$P/AGENTS.md'"
+PN="$TMP/p-handoff-new"
+mkdir -p "$PN" && git -C "$PN" init -q -b main
+"$KIT/install.sh" "$PN" >/dev/null 2>&1
+check "没有 docs/handoff 的项目：新建目录和 README" "[[ -f '$PN/docs/handoff/.gitkeep' ]] && grep -q '有往来的项目' '$PN/docs/handoff/README.md'"
 check "core.hooksPath 设为 .githooks" "[[ \$(git -C '$P' config --get core.hooksPath) == .githooks ]]"
 check "汇总里有新建和更新列表" "grep -q '新建' '$TMP/install1.out' && grep -q '更新' '$TMP/install1.out'"
 

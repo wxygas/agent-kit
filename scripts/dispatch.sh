@@ -283,7 +283,7 @@ if [[ -d "$WT" ]] && cd "$WT"; then
     concerns+=("无法与 $BASE_BRANCH 比较（分支不存在？），改动列表改用最近一次提交")
   fi
 
-  FORBIDDEN=(docs/tasks/ docs/reviews/ docs/briefs/ docs/questions/ docs/milestones/ docs/proposals/
+  FORBIDDEN=(docs/handoff/ docs/tasks/ docs/reviews/ docs/briefs/ docs/questions/ docs/milestones/ docs/proposals/
              docs/ROADMAP.md docs/DECISIONS.md docs/PROJECT.md docs/ARCHITECTURE.md
              CLAUDE.md AGENTS.md .claude/ .githooks/ scripts/dispatch.sh scripts/watch.sh scripts/bundle.sh)
   DEP_RE='^(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb|bun\.lock|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|Pipfile|Pipfile\.lock|uv\.lock|setup\.py|setup\.cfg|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|Gemfile|Gemfile\.lock|composer\.json|composer\.lock|mix\.exs|mix\.lock|pubspec\.yaml|pubspec\.lock)$'

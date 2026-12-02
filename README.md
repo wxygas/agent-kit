@@ -21,7 +21,8 @@ agent-kit/
   templates/task.md               任务卡模板
   templates/report.md             完成报告模板
   templates/milestone.md          里程碑总结模板
-  templates/blank/                PROJECT.md、ROADMAP.md、DECISIONS.md、ARCHITECTURE.md、verify.sh 的空白模板（只在项目没有时创建）
+  templates/handoff.md            跨项目交接文件模板
+  templates/blank/                PROJECT.md、ROADMAP.md、DECISIONS.md、ARCHITECTURE.md、handoff-README.md、verify.sh 的空白模板（只在项目没有时创建）
   rules/claude-workflow.md        Claude Code 的角色和流程规则 → 装进 CLAUDE.md
   rules/agents-workflow.md        Codex 的角色和工作规则 → 装进 AGENTS.md
   rules/crawler.md                爬虫规则，只装给有爬虫的项目（--crawler）
@@ -44,8 +45,8 @@ agent-kit/
 |---|---|
 | scripts/dispatch.sh、watch.sh、bundle.sh；.githooks/pre-commit；docs/templates/* | 覆盖为工具包版本 |
 | CLAUDE.md、AGENTS.md | 通用规则放在 `<!-- agent-kit:start -->` … `<!-- agent-kit:end -->` 标记块里。文件不存在就新建；有标记块只替换块内；没有标记块就追加到末尾。块外的项目内容不动 |
-| docs/tasks、reports、reviews、milestones、briefs、questions、proposals、market | 不存在就创建（带 .gitkeep） |
-| docs/PROJECT.md、ROADMAP.md、DECISIONS.md、ARCHITECTURE.md、scripts/verify.sh | 只在不存在时创建空白模板 |
+| docs/tasks、reports、reviews、milestones、briefs、questions、proposals、market、handoff | 不存在就创建（带 .gitkeep）。已经有的目录不动 |
+| docs/PROJECT.md、ROADMAP.md、DECISIONS.md、ARCHITECTURE.md、docs/handoff/README.md、scripts/verify.sh | 只在不存在时创建空白模板 |
 | .claude/settings.json | 合并通用 allow / deny 项，项目原有配置全部保留 |
 | git 钩子 | 没有冲突时设置 `core.hooksPath=.githooks`。已设置别的 hooksPath，或检测到 husky / pre-commit / lefthook，就不动并打印警告 |
 
@@ -106,6 +107,16 @@ Codex 无论正常结束、报错还是被终止，脚本都继续：有改动�
 ### pre-commit
 
 只在 main 上生效。允许直接提交：docs/、CLAUDE.md、AGENTS.md、.claude/、.githooks/、scripts/、.gitignore、以 README 开头的文件。其他文件拒绝并列出文件名。合并提交不受影响。主分支名可用 `BASE_BRANCH` 环境变量改。
+
+## 跨项目沟通（docs/handoff）
+
+每个装了 agent-kit 的项目都有 `docs/handoff/`，放这个项目**写给其他项目**的文件。其他项目的 Claude Code 直接到这个目录读，不用负责人转述。
+
+- 位置：`docs/handoff/<对方项目>/H-xxx.md`，格式见 `docs/templates/handoff.md`。
+- `docs/handoff/README.md` 记这个项目的约定、有往来的项目和它们的仓库位置、发出过的文件。项目已有自己的 README 时安装不覆盖；它的约定和通用规则不一样时以它为准。
+- 各项目只写自己的仓库，对其他项目的仓库只读。答复写在自己这边的新文件里。
+- Claude Code 每次会话开始时，按 README 里的表去其他项目的仓库看有没有写给本项目的新文件（规则在 `rules/claude-workflow.md` 的 3.8 和第 7 节）。
+- Codex 不写也不改 `docs/handoff/`；派发脚本的交付检查把它列为禁止文件。
 
 ## 自测
 

@@ -25,8 +25,9 @@
 
 - 只在当前工作目录内修改文件。
 - 只做任务卡"范围内"的事。看到范围外的问题，写进完成报告的"遗留问题"，不要顺手改。
-- 不修改：docs/tasks/、docs/ROADMAP.md、docs/DECISIONS.md、docs/PROJECT.md、docs/ARCHITECTURE.md、CLAUDE.md、AGENTS.md、.claude/、.githooks/、scripts/dispatch.sh、scripts/watch.sh、scripts/bundle.sh。
+- 不修改：docs/handoff/、docs/tasks/、docs/ROADMAP.md、docs/DECISIONS.md、docs/PROJECT.md、docs/ARCHITECTURE.md、CLAUDE.md、AGENTS.md、.claude/、.githooks/、scripts/dispatch.sh、scripts/watch.sh、scripts/bundle.sh。
 - 不修改 scripts/verify.sh，除非任务卡明确要求。
+- docs/handoff/ 是本项目和其他项目之间的交接文件，由 Claude Code 写。任务卡让你读其中的文件时照常读，但不要新建或修改。需要其他项目配合的事，写进完成报告的"遗留问题"。
 - 不执行 git commit。派发脚本会在你结束后提交。
 
 ## 5. 质量要求

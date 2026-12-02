@@ -6,7 +6,7 @@
 # 可以重复运行，第二次运行等于更新：
 #   - scripts/dispatch.sh、watch.sh、bundle.sh、.githooks/pre-commit、docs/templates/*：覆盖
 #   - CLAUDE.md、AGENTS.md：只替换 <!-- agent-kit:start --> … <!-- agent-kit:end --> 块内内容，块外不动
-#   - docs/PROJECT.md、ROADMAP.md、DECISIONS.md、ARCHITECTURE.md、scripts/verify.sh：只在不存在时创建
+#   - docs/PROJECT.md、ROADMAP.md、DECISIONS.md、ARCHITECTURE.md、docs/handoff/README.md、scripts/verify.sh：只在不存在时创建
 #   - .claude/settings.json：合并通用 allow / deny 项，保留项目原有配置
 #   - git 钩子：没有冲突时设置 core.hooksPath=.githooks
 # 需要 python3（处理 JSON 和标记块）。
@@ -77,6 +77,7 @@ copy_file "$KIT/githooks/pre-commit" .githooks/pre-commit 755
 copy_file "$KIT/templates/task.md" docs/templates/task.md
 copy_file "$KIT/templates/report.md" docs/templates/report.md
 copy_file "$KIT/templates/milestone.md" docs/templates/milestone.md
+copy_file "$KIT/templates/handoff.md" docs/templates/handoff.md
 
 # ---------- 4. CLAUDE.md / AGENTS.md 标记块 ----------
 # 退出码：0 新建，1 更新，2 未变
@@ -121,7 +122,7 @@ else
 fi
 
 # ---------- 5. docs 目录 ----------
-for d in tasks reports reviews milestones briefs questions proposals market; do
+for d in tasks reports reviews milestones briefs questions proposals market handoff; do
   if [[ ! -d "$PROJECT/docs/$d" ]]; then
     mkdir -p "$PROJECT/docs/$d"
     touch "$PROJECT/docs/$d/.gitkeep"
@@ -134,6 +135,7 @@ create_if_missing "$KIT/templates/blank/PROJECT.md" docs/PROJECT.md
 create_if_missing "$KIT/templates/blank/ROADMAP.md" docs/ROADMAP.md
 create_if_missing "$KIT/templates/blank/DECISIONS.md" docs/DECISIONS.md
 create_if_missing "$KIT/templates/blank/ARCHITECTURE.md" docs/ARCHITECTURE.md
+create_if_missing "$KIT/templates/blank/handoff-README.md" docs/handoff/README.md
 create_if_missing "$KIT/templates/blank/verify.sh" scripts/verify.sh 755
 
 # ---------- 7. .claude/settings.json 合并 ----------
