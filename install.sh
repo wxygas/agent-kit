@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # agent-kit：安装或更新到一个项目
 #
-# 用法：~/agent-kit/install.sh <项目目录> [--crawler]
+# 用法：~/agent-kit/install.sh <项目目录> [--name <项目名>] [--crawler]
+#
+# 每次运行都把项目登记到登记表（默认 ~/agent-kit/projects.tsv，可用 AGENT_KIT_REGISTRY 改）。
+# 项目名用于跨项目沟通（docs/handoff/<项目名>/）。不给 --name 时沿用登记表里已有的名字，
+# 没登记过就用目录名的小写。
 #
 # 可以重复运行，第二次运行等于更新：
-#   - scripts/dispatch.sh、watch.sh、bundle.sh、.githooks/pre-commit、docs/templates/*：覆盖
+#   - scripts/dispatch.sh、watch.sh、bundle.sh、handoff.sh、.githooks/pre-commit、docs/templates/*：覆盖
 #   - CLAUDE.md、AGENTS.md：只替换 <!-- agent-kit:start --> … <!-- agent-kit:end --> 块内内容，块外不动
 #   - docs/PROJECT.md、ROADMAP.md、DECISIONS.md、ARCHITECTURE.md、docs/handoff/README.md、scripts/verify.sh：只在不存在时创建
 #   - .claude/settings.json：合并通用 allow / deny 项，保留项目原有配置
@@ -14,15 +18,20 @@
 set -euo pipefail
 
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT="${1:?用法：install.sh <项目目录> [--crawler]}"
+PROJECT="${1:?用法：install.sh <项目目录> [--name <项目名>] [--crawler]}"
 shift
 CRAWLER=0
-for a in "$@"; do
-  case "$a" in
+NAME=""
+while (( $# )); do
+  case "$1" in
     --crawler) CRAWLER=1 ;;
-    *) echo "未知参数：$a"; exit 1 ;;
+    --name) NAME="${2:?--name 后面要跟项目名}"; shift ;;
+    --name=*) NAME="${1#--name=}" ;;
+    *) echo "未知参数：$1"; exit 1 ;;
   esac
+  shift
 done
+REGISTRY="${AGENT_KIT_REGISTRY:-$HOME/agent-kit/projects.tsv}"
 
 if [[ ! -d "$PROJECT" ]]; then
   echo "项目目录不存在：$PROJECT"
@@ -65,8 +74,49 @@ create_if_missing() {
   return 0
 }
 
+# ---------- 0. 登记表 ----------
+# 所有装了 agent-kit 的项目记在一份登记表里：项目名<TAB>仓库绝对路径。
+# 各项目的 scripts/handoff.sh 靠它知道还有哪些项目、对方的仓库在哪、本项目叫什么。
+# 退出码：0 新登记，1 改了名字或位置，2 未变，3 出错
+rc=0
+REG_NAME="$(python3 - "$REGISTRY" "$(cd "$PROJECT" && pwd -P)" "$NAME" <<'PY'
+import sys, re, pathlib
+reg, path, want = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+rows = []
+if reg.exists():
+    for line in reg.read_text(encoding="utf-8").splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[0] and not parts[0].startswith("#"):
+            rows.append((parts[0], parts[1]))
+old = next((n for n, p in rows if p == path), None)
+name = want or old or re.sub(r"[^a-z0-9]+", "-", pathlib.Path(path).name.lower()).strip("-")
+if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+    print(f"项目名只能用小写字母、数字和连字符：{name!r}。用 --name 指定。", file=sys.stderr); sys.exit(3)
+for n, p in rows:
+    if n == name and p != path and pathlib.Path(p).is_dir():
+        print(f"项目名 {name} 已经登记给 {p}。用 --name 给本项目另取一个名字。", file=sys.stderr); sys.exit(3)
+if old and old != name:
+    print(f"注意：本项目在登记表里的名字从 {old} 改成 {name}。其他项目写给本项目的文件还在它们的 docs/handoff/{old}/ 里，要请它们改目录名。", file=sys.stderr)
+new = sorted([(n, p) for n, p in rows if p != path and n != name] + [(name, path)])
+print(name)
+if new == rows:
+    sys.exit(2)
+reg.parent.mkdir(parents=True, exist_ok=True)
+head = "# agent-kit 登记表：装了 agent-kit 的项目。由 install.sh 维护。每行：项目名<TAB>仓库绝对路径\n"
+reg.write_text(head + "".join(f"{n}\t{p}\n" for n, p in new), encoding="utf-8")
+sys.exit(1 if old else 0)
+PY
+)" || rc=$?
+case $rc in
+  0) created+=("登记表：$REG_NAME → $REGISTRY") ;;
+  1) updated+=("登记表：$REG_NAME → $REGISTRY") ;;
+  2) unchanged+=("登记表：$REG_NAME") ;;
+  *) echo "登记失败，没有安装任何文件。"; exit 1 ;;
+esac
+
 # ---------- 1. 脚本 ----------
 copy_file "$KIT/scripts/dispatch.sh" scripts/dispatch.sh 755
+copy_file "$KIT/scripts/handoff.sh" scripts/handoff.sh 755
 copy_file "$KIT/scripts/watch.sh" scripts/watch.sh 755
 copy_file "$KIT/scripts/bundle.sh" scripts/bundle.sh 755
 
@@ -199,7 +249,7 @@ fi
 
 # ---------- 9. 汇总 ----------
 echo
-echo "agent-kit 安装完成：$PROJECT$( (( CRAWLER )) && echo "（含爬虫规则）" )"
+echo "agent-kit 安装完成：$PROJECT，项目名 $REG_NAME$( (( CRAWLER )) && echo "（含爬虫规则）" )"
 print_list() { local title="$1"; shift; echo "$title（$#）"; (( $# )) && printf '  %s\n' "$@"; return 0; }
 print_list "新建" "${created[@]+"${created[@]}"}"
 print_list "更新" "${updated[@]+"${updated[@]}"}"

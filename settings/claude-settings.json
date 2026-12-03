@@ -5,7 +5,8 @@
       "Bash(scripts/dispatch.sh:*)",
       "Bash(scripts/watch.sh:*)",
       "Bash(scripts/verify.sh:*)",
-      "Bash(scripts/bundle.sh:*)"
+      "Bash(scripts/bundle.sh:*)",
+      "Bash(scripts/handoff.sh:*)"
     ],
     "deny": [
       "Bash(git commit --no-verify:*)",
@@ -19,6 +20,8 @@
       "Write(scripts/watch.sh)",
       "Edit(scripts/bundle.sh)",
       "Write(scripts/bundle.sh)",
+      "Edit(scripts/handoff.sh)",
+      "Write(scripts/handoff.sh)",
       "Edit(.githooks/**)",
       "Write(.githooks/**)"
     ]

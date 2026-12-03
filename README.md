@@ -17,6 +17,8 @@ agent-kit/
   scripts/dispatch.sh             派发任务给 Codex，结束后提交并做交付检查
   scripts/watch.sh                查看任务进度
   scripts/bundle.sh               生成给网页助手的项目现状包
+  scripts/handoff.sh              列出登记表里的其他项目和它们写给本项目的交接文件
+  projects.tsv                    登记表：装了 agent-kit 的项目（安装时自动生成，不进 git）
   githooks/pre-commit             main 分支保护
   templates/task.md               任务卡模板
   templates/report.md             完成报告模板
@@ -35,6 +37,7 @@ agent-kit/
 ```bash
 ~/agent-kit/install.sh <项目目录>              # 普通项目
 ~/agent-kit/install.sh <项目目录> --crawler    # 有爬虫的项目，AGENTS.md 里加爬虫规则
+~/agent-kit/install.sh <项目目录> --name ela   # 指定跨项目沟通用的项目名，默认是目录名的小写
 ```
 
 需要 `git`、`python3`、GNU coreutils（`timeout`、`find -printf`）。
@@ -43,7 +46,8 @@ agent-kit/
 
 | 内容 | 行为 |
 |---|---|
-| scripts/dispatch.sh、watch.sh、bundle.sh；.githooks/pre-commit；docs/templates/* | 覆盖为工具包版本 |
+| 登记表 `~/agent-kit/projects.tsv` | 登记本项目的名字和仓库位置。已登记的不变；`--name` 和原来不同时改名 |
+| scripts/dispatch.sh、watch.sh、bundle.sh、handoff.sh；.githooks/pre-commit；docs/templates/* | 覆盖为工具包版本 |
 | CLAUDE.md、AGENTS.md | 通用规则放在 `<!-- agent-kit:start -->` … `<!-- agent-kit:end -->` 标记块里。文件不存在就新建；有标记块只替换块内；没有标记块就追加到末尾。块外的项目内容不动 |
 | docs/tasks、reports、reviews、milestones、briefs、questions、proposals、market、handoff | 不存在就创建（带 .gitkeep）。已经有的目录不动 |
 | docs/PROJECT.md、ROADMAP.md、DECISIONS.md、ARCHITECTURE.md、docs/handoff/README.md、scripts/verify.sh | 只在不存在时创建空白模板 |
@@ -69,6 +73,7 @@ CODEX_NET=1 scripts/dispatch.sh T-001                  # 需要联网时
 scripts/dispatch.sh T-001 docs/reviews/T-001-r1.md     # 返工（先把 main 合进任务分支）
 scripts/watch.sh T-001                                 # 看进度，最多等 9 分钟
 scripts/bundle.sh                                      # 给网页助手生成现状包
+scripts/handoff.sh                                     # 看其他项目和它们写给本项目的交接文件
 ```
 
 ### dispatch.sh 派发前的准备
@@ -112,10 +117,14 @@ Codex 无论正常结束、报错还是被终止，脚本都继续：有改动�
 
 每个装了 agent-kit 的项目都有 `docs/handoff/`，放这个项目**写给其他项目**的文件。其他项目的 Claude Code 直接到这个目录读，不用负责人转述。
 
-- 位置：`docs/handoff/<对方项目>/H-xxx.md`，格式见 `docs/templates/handoff.md`。
-- `docs/handoff/README.md` 记这个项目的约定、有往来的项目和它们的仓库位置、发出过的文件。项目已有自己的 README 时安装不覆盖；它的约定和通用规则不一样时以它为准。
+- 登记表：`install.sh` 每次运行都把项目登记到 `~/agent-kit/projects.tsv`（每行 `项目名<TAB>仓库绝对路径`，位置可用环境变量 `AGENT_KIT_REGISTRY` 改）。项目靠它知道还有哪些项目、对方叫什么、仓库在哪，不用负责人到两边各说一次。
+- 项目名：`--name` 指定，只能用小写字母、数字和连字符。不给时沿用已登记的名字，没登记过就用目录名的小写。名字被另一个还存在的项目占用时安装报错。登记的目录已经不存在时，同名的新项目直接顶替。
+- 位置：`docs/handoff/<对方项目名>/H-xxx.md`，格式见 `docs/templates/handoff.md`。
+- `scripts/handoff.sh`：打印本项目的名字、登记表里的其他项目、其他项目仓库里 `docs/handoff/<本项目名>/` 下的文件（带状态和最后提交日期）。直接放在对方 `docs/handoff/` 下、没分子目录的文件单独列出。只读。
+- `docs/handoff/README.md` 记这个项目的约定、发出过的文件、收到的文件读到哪了。项目已有自己的 README 时安装不覆盖；它的约定和通用规则不一样时以它为准。
 - 各项目只写自己的仓库，对其他项目的仓库只读。答复写在自己这边的新文件里。
-- Claude Code 每次会话开始时，按 README 里的表去其他项目的仓库看有没有写给本项目的新文件（规则在 `rules/claude-workflow.md` 的 3.8 和第 7 节）。
+- Claude Code 每次会话开始时运行 `scripts/handoff.sh`，和 README 里收到的文件对照，发现新文件（规则在 `rules/claude-workflow.md` 的 3.8 和第 7 节）。
+- 项目搬了位置：在新位置重新运行 `install.sh <新目录> --name <原名>`。不再用的项目：手动从登记表删掉那一行。
 - Codex 不写也不改 `docs/handoff/`；派发脚本的交付检查把它列为禁止文件。
 
 ## 自测
@@ -124,7 +133,7 @@ Codex 无论正常结束、报错还是被终止，脚本都继续：有改动�
 ~/agent-kit/tests/run.sh
 ```
 
-在临时目录里模拟项目，用假的 codex 命令跑派发，覆盖：首次安装保留原有内容、重复安装结果相同、Codex 正常 / 报错 / 被终止三种情况的状态文件、提交和检查文件、worktree-setup.sh 成功 / 失败 / 不存在、返工派发先把 main 合进任务分支、合并冲突时准备失败、watch.sh 运行中和结束后的输出、pre-commit 拒绝代码提交和放行合并。
+在临时目录里模拟项目，用假的 codex 命令跑派发，覆盖：首次安装保留原有内容、重复安装结果相同、Codex 正常 / 报错 / 被终止三种情况的状态文件、提交和检查文件、worktree-setup.sh 成功 / 失败 / 不存在、返工派发先把 main 合进任务分支、合并冲突时准备失败、watch.sh 运行中和结束后的输出、pre-commit 拒绝代码提交和放行合并、登记表的登记 / 改名 / 重名，以及 handoff.sh 列出其他项目写来的文件。
 
 ## 已知限制
 

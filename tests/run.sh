@@ -10,6 +10,8 @@ export PATH="$KIT/tests/fake-codex:$PATH"
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
 export CODEX_BIN=codex
 unset CODEX_NET CODEX_ARGS
+# 登记表放在临时目录，不碰真的 ~/agent-kit/projects.tsv
+export AGENT_KIT_REGISTRY="$TMP/projects.tsv"
 
 pass=0
 fail=0
@@ -78,7 +80,7 @@ check "交接文件模板已安装，规则里有跨项目沟通" "[[ -f '$P/doc
 PN="$TMP/p-handoff-new"
 mkdir -p "$PN" && git -C "$PN" init -q -b main
 "$KIT/install.sh" "$PN" >/dev/null 2>&1
-check "没有 docs/handoff 的项目：新建目录和 README" "[[ -f '$PN/docs/handoff/.gitkeep' ]] && grep -q '有往来的项目' '$PN/docs/handoff/README.md'"
+check "没有 docs/handoff 的项目：新建目录和 README" "[[ -f '$PN/docs/handoff/.gitkeep' ]] && grep -q '收到的文件' '$PN/docs/handoff/README.md'"
 check "core.hooksPath 设为 .githooks" "[[ \$(git -C '$P' config --get core.hooksPath) == .githooks ]]"
 check "汇总里有新建和更新列表" "grep -q '新建' '$TMP/install1.out' && grep -q '更新' '$TMP/install1.out'"
 
@@ -286,6 +288,47 @@ check "任务分支上提交代码不受影响" "[[ $rc -eq 0 ]]"
 git -C "$P" checkout -q main
 git -C "$P" merge -q --no-ff task/T-009 -m merge > "$TMP/merge.out" 2>&1; rc=$?
 check "合并提交正常" "[[ $rc -eq 0 ]] && git -C '$P' rev-parse -q --verify HEAD^2 >/dev/null && grep -q 'y' '$P/src/app.py'"
+
+echo "## 测试 9：登记表和 handoff.sh"
+REG="$TMP/reg/projects.tsv"
+A="$TMP/reg/Alpha-Dev"; B="$TMP/reg/beta"; C="$TMP/reg/other/beta"
+mkdir -p "$A" "$B" "$C"
+for d in "$A" "$B" "$C"; do git -C "$d" init -q -b main; done
+AGENT_KIT_REGISTRY="$REG" "$KIT/install.sh" "$A" --name alpha > "$TMP/reg-a.out" 2>&1
+AGENT_KIT_REGISTRY="$REG" "$KIT/install.sh" "$B" > "$TMP/reg-b.out" 2>&1
+check "--name 指定的名字和默认的目录名都登记了" "grep -qxP 'alpha\t$A' '$REG' && grep -qxP 'beta\t$B' '$REG'"
+check "handoff.sh 已安装并加进权限" "[[ -x '$A/scripts/handoff.sh' ]] && grep -q 'Bash(scripts/handoff.sh:\*)' '$A/.claude/settings.json'"
+cp "$REG" "$TMP/reg-before"
+AGENT_KIT_REGISTRY="$REG" "$KIT/install.sh" "$A" > "$TMP/reg-a2.out" 2>&1
+check "重复安装不给 --name：沿用已登记的名字，登记表不变" "cmp -s '$REG' '$TMP/reg-before' && grep -q '项目名 alpha' '$TMP/reg-a2.out'"
+AGENT_KIT_REGISTRY="$REG" "$KIT/install.sh" "$C" > "$TMP/reg-c.out" 2>&1; rc=$?
+check "名字被另一个项目占用：安装报错，不装任何文件" "[[ $rc -ne 0 ]] && grep -q '已经登记给' '$TMP/reg-c.out' && [[ ! -e '$C/CLAUDE.md' ]] && cmp -s '$REG' '$TMP/reg-before'"
+AGENT_KIT_REGISTRY="$REG" "$KIT/install.sh" "$C" --name 'Bad Name' > "$TMP/reg-bad.out" 2>&1; rc=$?
+check "不合规的名字被拒绝" "[[ $rc -ne 0 ]] && cmp -s '$REG' '$TMP/reg-before'"
+AGENT_KIT_REGISTRY="$REG" "$KIT/install.sh" "$C" --name gamma > /dev/null 2>&1
+AGENT_KIT_REGISTRY="$REG" "$KIT/install.sh" "$C" --name delta > "$TMP/reg-rename.out" 2>&1
+check "改名：旧名字去掉，只留新名字" "grep -qxP 'delta\t$C' '$REG' && ! grep -q '^gamma' '$REG' && grep -q '从 gamma 改成 delta' '$TMP/reg-rename.out'"
+mkdir -p "$B/docs/handoff/alpha" "$C/docs/handoff/alpha"
+printf '# H-001\n\n状态：待对方处理\n' > "$B/docs/handoff/alpha/H-001.md"
+printf '# H-001\n\n状态：已结束\n' > "$C/docs/handoff/alpha/H-001.md"
+printf '# A-001\n\n给：alpha 项目\n' > "$C/docs/handoff/A-001.md"
+git -C "$B" add -A && git -C "$B" commit -q -m handoff
+(cd "$A" && AGENT_KIT_REGISTRY="$REG" scripts/handoff.sh) > "$TMP/handoff-a.out" 2>&1; rc=$?
+check "handoff.sh 报出本项目名和其他项目" "[[ $rc -eq 0 ]] && grep -q '^本项目：alpha（' '$TMP/handoff-a.out' && grep -qP '^beta\t$B' '$TMP/handoff-a.out' && grep -qP '^delta\t$C' '$TMP/handoff-a.out'"
+check "handoff.sh 列出写给本项目的文件、状态和提交情况" "grep -A1 -F '$B/docs/handoff/alpha/H-001.md' '$TMP/handoff-a.out' | grep -q '状态：待对方处理；最后提交' && grep -A1 -F '$C/docs/handoff/alpha/H-001.md' '$TMP/handoff-a.out' | grep -q '状态：已结束；还没提交'"
+check "handoff.sh 单独列出没分子目录的文件" "grep -A1 -F '$C/docs/handoff/A-001.md' '$TMP/handoff-a.out' | grep -q '给：alpha 项目'"
+(cd "$B" && AGENT_KIT_REGISTRY="$REG" scripts/handoff.sh) > "$TMP/handoff-b.out" 2>&1
+check "没有人写给本项目时不列别人的文件" "grep -q '^本项目：beta（' '$TMP/handoff-b.out' && ! grep -q 'alpha/H-001.md' '$TMP/handoff-b.out'"
+git -C "$A" add -A && git -C "$A" commit -q -m kit
+git -C "$A" worktree add -q "$TMP/reg/alpha-wt" -b task/T-001
+(cd "$TMP/reg/alpha-wt" && AGENT_KIT_REGISTRY="$REG" scripts/handoff.sh) > "$TMP/handoff-wt.out" 2>&1
+check "在任务工作目录里运行也认得出本项目" "grep -q '^本项目：alpha（' '$TMP/handoff-wt.out'"
+(cd "$A" && AGENT_KIT_REGISTRY="$TMP/reg/none.tsv" scripts/handoff.sh) > "$TMP/handoff-none.out" 2>&1; rc=$?
+check "找不到登记表时报错并提示重新安装" "[[ $rc -ne 0 ]] && grep -q 'install.sh' '$TMP/handoff-none.out'"
+rm -rf "$B"
+mkdir -p "$TMP/reg/new/beta" && git -C "$TMP/reg/new/beta" init -q -b main
+AGENT_KIT_REGISTRY="$REG" "$KIT/install.sh" "$TMP/reg/new/beta" > /dev/null 2>&1; rc=$?
+check "登记的目录已不存在：同名新项目顶替" "[[ $rc -eq 0 ]] && grep -qxP 'beta\t$TMP/reg/new/beta' '$REG' && [[ \$(grep -c '^beta' '$REG') -eq 1 ]]"
 
 echo
 echo "通过 $pass 项，失败 $fail 项"
